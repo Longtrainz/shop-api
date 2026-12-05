@@ -1,0 +1,14 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: shop-api-prometheus
+    url: http://prometheus:9090
+    access: proxy
+    isDefault: true
+    # Match the 5 s scrape interval so queries default to the right step.
+    jsonData:
+      timeInterval: "5s"
+    version: 1
+    editable: false

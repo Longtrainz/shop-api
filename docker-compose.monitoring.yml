@@ -1,0 +1,47 @@
+# Monitoring override — start alongside the base stack with:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up --build -d
+#
+# Plain `docker compose up` (without this file) starts ONLY the api and db
+# services, leaving this file entirely unused. That ensures the base stack
+# and any CI that relies on it are unaffected.
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.4.0
+    container_name: shop_api_prometheus
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - shop_api_prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.listen-address=0.0.0.0:9090"
+    ports:
+      - "127.0.0.1:9090:9090"
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.6.1
+    container_name: shop_api_grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      # Disable the "change default password" banner so the UI is usable immediately.
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "false"
+    volumes:
+      - shop_api_grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  shop_api_prometheus_data:
+    name: shop_api_prometheus_data
+  shop_api_grafana_data:
+    name: shop_api_grafana_data

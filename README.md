@@ -322,3 +322,80 @@ shop-api/
 5. For `POST /orders` a **database transaction** (`BEGIN` / `COMMIT` / `ROLLBACK`) is opened on the client so the order row and all item rows are written atomically.
 6. The result is returned up the call stack; the route sends the JSON response.
 7. Any thrown error propagates to the **global error handler** (`src/plugins/errorHandler.ts`), which maps known error codes to HTTP status codes without leaking internals.
+
+---
+
+## Monitoring stack (Prometheus + Grafana)
+
+The monitoring stack is **opt-in** and lives in a separate override file. Plain `docker compose up` starts only the API and PostgreSQL — no Prometheus, no Grafana. The monitoring containers are added only when you explicitly pass both compose files.
+
+### Starting and stopping
+
+```bash
+# Start the full stack (API + DB + Prometheus + Grafana)
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up --build -d
+
+# Stop everything — containers removed, all volumes preserved (normal stop)
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml down
+
+# Start ONLY the base stack (api + db) — monitoring is NOT started
+docker compose up --build -d
+```
+
+> **⚠ Destructive wipe — erases ALL data including the PostgreSQL database:**
+> Only run this if you intentionally want to delete every named volume for this project
+> (Postgres data, Prometheus history, and Grafana state) and start completely fresh.
+> ```bash
+> docker compose -f docker-compose.yml -f docker-compose.monitoring.yml down -v
+> ```
+
+### UI addresses and credentials
+
+| Service    | URL                       | Credentials          |
+|------------|---------------------------|----------------------|
+| Prometheus | http://localhost:9090     | (no login)           |
+| Grafana    | http://localhost:3000     | admin / admin        |
+
+Grafana auto-provisions the Prometheus datasource and the Shop API dashboard on first start — no manual click-through required.
+
+### Running the demo traffic script
+
+The script sends read-only and invalid requests in a loop for ~90 seconds (18 iterations × 5 s sleep), which spans at least 18 Prometheus scrape cycles. It does not create or modify any data.
+
+```bash
+# From the project root
+bash scripts/demo-traffic.sh
+
+# Target a different API base if needed (default: http://localhost:3001)
+API_BASE=http://localhost:3001 bash scripts/demo-traffic.sh
+```
+
+### Dashboard panels
+
+The provisioned **Shop API** dashboard contains four panels:
+
+1. **API /metrics scrape availability** (`up{job="shop-api"}`)
+   Shows whether Prometheus can reach the API's `/metrics` endpoint: 1 = reachable, 0 = not reachable. This reflects `/metrics` endpoint availability **only** — it does **not** indicate whether PostgreSQL is reachable. The API serves `/metrics` even when the database is down, so these two things are independent.
+
+2. **HTTP request rate by route (req/s)**
+   Per-second rate of completed requests over the last 1 minute, broken down by route template (e.g. `/products`, `/orders/:id`). The `route` label is always the template, never a path with a real id.
+
+3. **Error rate — 4xx and 5xx responses (req/s)**
+   Per-second rate of error responses over the last 1 minute, grouped by HTTP status code. Only 4xx and 5xx are included; 2xx responses do not appear here.
+
+4. **p95 request duration by route (seconds)**
+   95th-percentile request duration in seconds, computed from histogram buckets over the last 1 minute, broken down by route template. When there is no recent traffic, this panel correctly shows no data rather than fabricating a value.
+
+### Volume reference
+
+| Volume name                | Holds                                         |
+|----------------------------|-----------------------------------------------|
+| `shop_api_pgdata`          | PostgreSQL data files for the shop database   |
+| `shop_api_prometheus_data` | Prometheus time-series data (TSDB)            |
+| `shop_api_grafana_data`    | Grafana state: users, preferences, annotations |
+
+### In-process counters vs. Prometheus history
+
+**API in-process counters** (`shop_api_http_requests_total`, etc.) live in the API process's memory. They start at zero when the container starts and are lost when the container stops or restarts. Hitting `GET /metrics` reads these in-memory values at that instant.
+
+**Prometheus's scraped history** is written to `shop_api_prometheus_data` (a named Docker volume) every 5 seconds. It survives an API restart: if the API restarts and its counters reset to zero, Prometheus records that reset as a counter discontinuity (a drop to zero followed by new increments). The historical data already scraped before the restart stays in Prometheus's storage and remains queryable. This means `rate()` and `increase()` queries in Grafana correctly handle counter resets and continue to show sensible values after an API restart.
