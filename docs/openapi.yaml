@@ -1,0 +1,247 @@
+openapi: "3.1.0"
+info:
+  title: Shop API
+  version: "1.0.0"
+  description: >
+    Learning project: a minimal shop API for practicing API and SQL testing.
+    No authentication in this iteration.
+
+servers:
+  - url: http://localhost:3001
+    description: Local Docker Compose stack
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      description: Returns ok if the API can reach the database, 503 otherwise.
+      operationId: getHealth
+      responses:
+        "200":
+          description: API and database are reachable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+              example:
+                status: ok
+        "503":
+          description: Database is unreachable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /products:
+    get:
+      summary: List all products
+      operationId: listProducts
+      responses:
+        "200":
+          description: Array of all products
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Product"
+              example:
+                - id: 1
+                  name: Backpack
+                  priceCents: 2999
+                - id: 2
+                  name: Bike Light
+                  priceCents: 999
+
+  /orders:
+    post:
+      summary: Create an order
+      operationId: createOrder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrderRequest"
+            example:
+              customerId: 1
+              items:
+                - productId: 1
+                  quantity: 2
+                - productId: 2
+                  quantity: 1
+      responses:
+        "201":
+          description: Order created successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+              example:
+                id: 1
+                customerId: 1
+                items:
+                  - productId: 1
+                    quantity: 2
+                    unitPriceCents: 2999
+                    lineTotalCents: 5998
+                  - productId: 2
+                    quantity: 1
+                    unitPriceCents: 999
+                    lineTotalCents: 999
+                totalCents: 6997
+        "400":
+          description: Validation error (invalid body, duplicate productId, quantity out of range, etc.)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: VALIDATION_ERROR
+                  message: "body/items/0/quantity must be >= 1"
+        "404":
+          description: Customer or product not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: NOT_FOUND
+                  message: "Product 999 not found"
+
+  /orders/{id}:
+    get:
+      summary: Get an order by id
+      operationId: getOrder
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          description: Numeric order id
+      responses:
+        "200":
+          description: The order
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+        "400":
+          description: id is not a valid positive integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: VALIDATION_ERROR
+                  message: "Order id must be a positive integer, got: abc"
+        "404":
+          description: Order not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: NOT_FOUND
+                  message: "Order 999 not found"
+
+components:
+  schemas:
+    Product:
+      type: object
+      required: [id, name, priceCents]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        priceCents:
+          type: integer
+          minimum: 0
+          description: Price in cents (e.g. 2999 = $29.99)
+
+    OrderItem:
+      type: object
+      required: [productId, quantity, unitPriceCents, lineTotalCents]
+      properties:
+        productId:
+          type: integer
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 99
+        unitPriceCents:
+          type: integer
+          minimum: 0
+          description: Price snapshotted at order creation time
+        lineTotalCents:
+          type: integer
+          minimum: 0
+          description: quantity * unitPriceCents
+
+    Order:
+      type: object
+      required: [id, customerId, items, totalCents]
+      properties:
+        id:
+          type: integer
+        customerId:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderItem"
+        totalCents:
+          type: integer
+          minimum: 0
+          description: Sum of all lineTotalCents
+
+    CreateOrderRequest:
+      type: object
+      required: [customerId, items]
+      additionalProperties: false
+      properties:
+        customerId:
+          type: integer
+          minimum: 1
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [productId, quantity]
+            additionalProperties: false
+            properties:
+              productId:
+                type: integer
+                minimum: 1
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 99
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Machine-readable error code
+            message:
+              type: string
+              description: Human-readable description
