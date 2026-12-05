@@ -7,7 +7,10 @@ import Fastify, { FastifyInstance } from 'fastify';
 import { healthRoutes } from './routes/health';
 import { productRoutes } from './routes/products';
 import { orderRoutes } from './routes/orders';
+import { metricsRoute } from './routes/metrics';
 import { registerErrorHandler } from './plugins/errorHandler';
+import { createMetrics } from './metrics/registry';
+import { registerRequestMetricsHooks } from './hooks/requestMetrics';
 
 export function buildApp(): FastifyInstance {
   const app = Fastify({
@@ -28,13 +31,22 @@ export function buildApp(): FastifyInstance {
     },
   });
 
-  // Register error handler before routes so it covers all of them
+  // Each buildApp() call gets its own isolated Registry so that calling
+  // buildApp() twice (e.g. in tests) never throws "metric already registered"
+  // and never mixes two instances' counts.
+  const metrics = createMetrics();
+
+  // Register lifecycle hooks before routes so every route is covered.
+  registerRequestMetricsHooks(app, metrics);
+
+  // Register error handler before routes so it covers all of them.
   registerErrorHandler(app);
 
   // Routes
   app.register(healthRoutes);
   app.register(productRoutes);
   app.register(orderRoutes);
+  app.register(metricsRoute, metrics);
 
   return app;
 }

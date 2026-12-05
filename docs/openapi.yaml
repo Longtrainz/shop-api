@@ -116,6 +116,40 @@ paths:
                   code: NOT_FOUND
                   message: "Product 999 not found"
 
+  /metrics:
+    get:
+      summary: Prometheus metrics
+      description: >
+        Returns current metric values in Prometheus exposition format.
+        Does not query the database — always available even if PostgreSQL is down.
+
+        Two custom metrics are exposed:
+
+        - `shop_api_http_requests_total` (counter): total completed HTTP requests,
+          labelled by `method`, `route` (template, e.g. `/orders/:id`), and `status_code`.
+
+        - `shop_api_http_request_duration_seconds` (histogram): request duration in seconds,
+          same labels.
+
+        `/metrics` and `/health` themselves are excluded from these metrics.
+        Metrics are stored in in-process memory and reset on restart.
+        No Prometheus or Grafana instance is deployed at this stage.
+      operationId: getMetrics
+      responses:
+        "200":
+          description: Prometheus exposition format text
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |
+                # HELP shop_api_http_requests_total Total number of completed HTTP requests
+                # TYPE shop_api_http_requests_total counter
+                shop_api_http_requests_total{method="GET",route="/products",status_code="200"} 1
+                # HELP shop_api_http_request_duration_seconds HTTP request duration in seconds
+                # TYPE shop_api_http_request_duration_seconds histogram
+                shop_api_http_request_duration_seconds_bucket{le="0.001",method="GET",route="/products",status_code="200"} 1
+
   /orders/{id}:
     get:
       summary: Get an order by id

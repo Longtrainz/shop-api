@@ -165,6 +165,33 @@ Expected response (400):
 }
 ```
 
+### GET /metrics — Prometheus exposition format
+
+```bash
+curl http://localhost:3001/metrics
+```
+
+Returns the current metric values as plain text in Prometheus exposition format (`Content-Type: text/plain; version=0.0.4; charset=utf-8`). The response does not depend on PostgreSQL — metrics are served even if the database is unreachable.
+
+This endpoint exposes two custom metrics:
+
+| Metric | Type | Description |
+|---|---|---|
+| `shop_api_http_requests_total` | Counter | Total completed HTTP requests |
+| `shop_api_http_request_duration_seconds` | Histogram | Request duration in seconds |
+
+Both metrics carry three labels:
+
+| Label | Example values | Notes |
+|---|---|---|
+| `method` | `GET`, `POST` | HTTP method |
+| `route` | `/products`, `/orders/:id`, `/orders`, `unmatched` | Route template, never the real path with ids |
+| `status_code` | `200`, `400`, `404` | HTTP response status |
+
+`/metrics` and `/health` themselves are excluded from these metrics so readiness probes and scraping do not skew the numbers.
+
+**Metrics are kept in in-process memory and reset on every container restart.** There is no persistence and no Prometheus or Grafana deployed at this stage — the application merely exposes the endpoint for a future scraper to consume.
+
 ---
 
 ## Connecting to PostgreSQL directly
@@ -262,10 +289,15 @@ shop-api/
 │   ├── db/
 │   │   ├── pool.ts             # Shared pg Pool (one per process)
 │   │   └── queries.ts          # All SQL: products, customers, orders
+│   ├── metrics/
+│   │   └── registry.ts         # Per-app prom-client Registry + metric definitions
+│   ├── hooks/
+│   │   └── requestMetrics.ts   # onRequest/onResponse hooks that record metrics
 │   ├── routes/
 │   │   ├── health.ts           # GET /health
 │   │   ├── products.ts         # GET /products
-│   │   └── orders.ts           # POST /orders, GET /orders/:id
+│   │   ├── orders.ts           # POST /orders, GET /orders/:id
+│   │   └── metrics.ts          # GET /metrics
 │   └── plugins/
 │       └── errorHandler.ts     # Global Fastify error handler
 ├── sql/
