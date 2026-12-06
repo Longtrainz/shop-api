@@ -14,7 +14,7 @@ interface AppError extends Error {
 export function registerErrorHandler(app: FastifyInstance): void {
   app.setErrorHandler(function (
     error: FastifyError & AppError,
-    _request: FastifyRequest,
+    request: FastifyRequest,
     reply: FastifyReply
   ) {
     // Fastify schema validation failures
@@ -56,7 +56,7 @@ export function registerErrorHandler(app: FastifyInstance): void {
     }
 
     // Anything else is an internal server error — log it but don't expose it
-    app.log.error({ err: error }, 'Unhandled error');
+    request.log.error({ err: error }, 'Unhandled error');
     return reply.status(500).send({
       error: { code: 'INTERNAL_ERROR', message: 'Internal server error' },
     });
