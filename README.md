@@ -307,6 +307,8 @@ shop-api/
 │   └── openapi.yaml            # Full API contract
 ├── Dockerfile                  # Multi-stage: build (tsc) + runtime
 ├── docker-compose.yml          # API + PostgreSQL services
+├── docker-compose.monitoring.yml  # Opt-in: Prometheus + Grafana
+├── docker-compose.logging.yml     # Opt-in: OpenSearch + Dashboards
 ├── .env.example                # Default environment variables
 ├── tsconfig.json               # TypeScript strict mode
 ├── eslint.config.js            # ESLint flat config
@@ -399,3 +401,96 @@ The provisioned **Shop API** dashboard contains four panels:
 **API in-process counters** (`shop_api_http_requests_total`, etc.) live in the API process's memory. They start at zero when the container starts and are lost when the container stops or restarts. Hitting `GET /metrics` reads these in-memory values at that instant.
 
 **Prometheus's scraped history** is written to `shop_api_prometheus_data` (a named Docker volume) every 5 seconds. It survives an API restart: if the API restarts and its counters reset to zero, Prometheus records that reset as a counter discontinuity (a drop to zero followed by new increments). The historical data already scraped before the restart stays in Prometheus's storage and remains queryable. This means `rate()` and `increase()` queries in Grafana correctly handle counter resets and continue to show sensible values after an API restart.
+
+---
+
+## Log exploration stack (OpenSearch + OpenSearch Dashboards)
+
+The log exploration stack is **opt-in** and lives in a separate override file. It can be used alone alongside the base stack, or combined with the monitoring override.
+
+### Starting and stopping
+
+```bash
+# Start base stack + logs only
+docker compose -f docker-compose.yml -f docker-compose.logging.yml up --build -d
+
+# Start base stack + monitoring + logs (all together)
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml -f docker-compose.logging.yml up --build -d
+
+# Stop (containers removed, all data volumes preserved — normal stop)
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml -f docker-compose.logging.yml down
+
+# Start ONLY the base stack — no logging, no monitoring
+docker compose up --build -d
+```
+
+> **⚠ Destructive wipe — erases ALL data including PostgreSQL, Prometheus, OpenSearch:**
+> ```bash
+> docker compose -f docker-compose.yml -f docker-compose.monitoring.yml -f docker-compose.logging.yml down -v
+> ```
+
+### UI addresses
+
+| Service                   | URL                       | Credentials  |
+|---------------------------|---------------------------|--------------|
+| OpenSearch API            | http://localhost:9200     | (no auth)    |
+| OpenSearch Dashboards     | http://localhost:5601     | (no login)   |
+
+Security is disabled on both — this is a local learning setup only.
+
+### Running the log import script
+
+The import script reads the API container's JSON logs via `docker logs`, parses each pino log line, and bulk-upserts the results into OpenSearch. Re-running for the same or overlapping time window is safe — a stable document ID is derived from the event's own intrinsic data (container name + Docker's nanosecond-precision timestamp + raw log content), so the same source event always maps to the same document ID regardless of which time window captures it. A re-import re-indexes (overwrites) each document under its same ID — the content is identical, so the index state is unchanged, but OpenSearch does perform an overwrite, not a skip.
+
+```bash
+# Import the last hour of logs (default)
+bash scripts/import-logs.sh
+
+# Import the last 30 minutes
+bash scripts/import-logs.sh --since 30m
+
+# Import since a specific time
+bash scripts/import-logs.sh --since 2026-12-01T00:00:00
+
+# Preview what would be sent without actually indexing
+bash scripts/import-logs.sh --since 10m --dry-run
+```
+
+The script automatically creates the index with correct field mappings (so `@timestamp` sorts correctly) and creates the index pattern in Dashboards on first run. If Dashboards is not running, it skips that step and continues.
+
+Fields indexed per log line (when present):
+
+| Field | Type | Example |
+|---|---|---|
+| `@timestamp` | date | `2026-12-06T11:19:38.347Z` |
+| `level` | keyword | `info`, `error` |
+| `msg` | text | `request completed` |
+| `method` | keyword | `GET`, `POST` |
+| `url` | keyword | `/orders/999999` |
+| `status_code` | integer | `404` |
+| `response_time_ms` | float | `3.1` |
+| `req_id` | keyword | `req-5za` |
+| `err_type` / `err_message` / `err_code` | text/keyword | error details when present |
+
+Before indexing, the parser masks known secret fields (`password`, `token`, `authorization`, `secret`, `apiKey`, etc.) recursively. It also masks secret assignments inside text messages, including embedded JSON such as `payload: {"password":"..."}`, and credentials in `Authorization: <scheme> <value>` header strings. Surrounding message text and useful event fields are preserved. This covers the supported formats, not arbitrary secrets without a recognizable field or header.
+
+### Searching logs in Discover
+
+1. Open http://localhost:5601
+2. Navigate to **Discover** in the left sidebar
+3. Select the `shop-api-logs` index pattern from the dropdown
+4. Set the time range to match your import window (e.g. "Last 1 hour")
+5. Use the search bar for queries, e.g.:
+   - `status_code: 400` — validation errors
+   - `status_code: 404` — not-found responses
+   - `level: error` — application errors
+   - `msg: "request completed" AND status_code >= 400` — all error responses
+
+### Volume reference (all stacks)
+
+| Volume name                  | Holds                                           |
+|------------------------------|-------------------------------------------------|
+| `shop_api_pgdata`            | PostgreSQL data files for the shop database     |
+| `shop_api_prometheus_data`   | Prometheus time-series data (TSDB)              |
+| `shop_api_grafana_data`      | Grafana state: users, preferences, annotations  |
+| `shop_api_opensearch_data`   | OpenSearch index data (imported log documents)  |
