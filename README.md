@@ -494,3 +494,31 @@ Before indexing, the parser masks known secret fields (`password`, `token`, `aut
 | `shop_api_prometheus_data`   | Prometheus time-series data (TSDB)              |
 | `shop_api_grafana_data`      | Grafana state: users, preferences, annotations  |
 | `shop_api_opensearch_data`   | OpenSearch index data (imported log documents)  |
+
+## PostgreSQL rollback integration test
+
+Requires a reachable test PostgreSQL server and a role with `CREATEDB` permission.
+Use a test server, not production. No running HTTP API is required.
+The test creates a uniquely named database from `sql/schema.sql`, uses a pool with
+one connection, and drops only that database in `finally`. Existing databases and
+rows are not changed. Cleanup errors fail the test; a forcibly interrupted process
+may leave its `shop_rollback_<uuid>` database for manual cleanup.
+
+```bash
+npm ci
+# Set PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE for your test server.
+# PGDATABASE is an existing database used only to create/drop the isolated test database.
+npm run check
+npm run test:integration
+```
+
+The test calls the real `createOrder` directly, bypassing HTTP validation. It records
+successful order/first-item INSERTs and PostgreSQL CHECK error `23514` on the second
+item (`quantity: 0`), then checks the same backend connection for no partial rows,
+an unchanged control order, and a successful subsequent order. SQL observation and
+pool settings exist only in the test. This does not change the HTTP contract.
+
+To check sensitivity, temporarily remove only the `ROLLBACK` in `createOrder`'s catch
+block and rerun the integration test. It must fail with `25P02` on the next
+`SELECT pg_backend_pid()` after the connection returns to the pool. Restore the
+source in a `finally` block and rerun both checks and the integration test.

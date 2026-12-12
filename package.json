@@ -8,7 +8,9 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "dev": "ts-node src/server.ts",
-    "lint": "eslint src/**/*.ts"
+    "lint": "eslint src/**/*.ts",
+    "test:integration": "TS_NODE_PROJECT=tsconfig.test.json node --require ts-node/register --test tests/create-order.integration.test.ts",
+    "check": "tsc --noEmit && tsc --project tsconfig.test.json && eslint src/**/*.ts tests/**/*.ts"
   },
   "keywords": [],
   "author": "",
